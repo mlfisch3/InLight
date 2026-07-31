@@ -68,3 +68,19 @@ target_include_directories(inlight_cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 add_executable(resize_probe tools/resize_probe.cpp src/resize.cpp)
 target_link_libraries(resize_probe PRIVATE inlight_warnings)
 target_include_directories(resize_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
+enable_testing()
+
+add_executable(inlight_tests
+  tests/test_main.cpp
+  tests/test_resize.cpp
+  tests/test_solver.cpp
+  tests/test_numeric.cpp
+  tests/test_api.cpp
+)
+target_link_libraries(inlight_tests PRIVATE inlight inlight_warnings)
+target_include_directories(inlight_tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/src
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests
+)
+add_test(NAME inlight_tests COMMAND inlight_tests)
