@@ -6,10 +6,10 @@ Streamlit, and the sharp edges that are easy to trip over.
 ## Repository layout
 
 - `main.py`, `app.py`, `utils/` - the Streamlit web app and the original algorithm.
-- `cpp/` - the portable C++20 core for the mobile app, with a C ABI. `cpp/README.md` covers
-  how to build it, the measured agreement with the Python, and every known deviation.
-- `harness/` - the harness that measures `cpp/` against the Python.
 - `examples/` - the photographs used as the regression corpus.
+
+The portable C++ core and the harness that measures it against this Python live in a separate repository and are not part of this tree.
+The dependency runs one way only: that harness reads a checkout of this repository for `utils/` and `examples/` and never writes to it, so nothing here depends on it.
 
 ## Running the app
 
@@ -32,11 +32,11 @@ The numerics themselves are pure and can be driven directly once the imports res
 `calculate_fusion_weights`, `fuse_image`, and everything in `array_tools`. What blocks a
 plain script is the module-level imports, not those functions.
 
-`harness/` already solves this and should be reused rather than reinvented:
-`harness/stub/` supplies stand-ins for `streamlit`, `pandas`, `psutil` and `pympler`, and
-`harness/_bootstrap.py` fixes up `sys.path` without disturbing position 0.
-`harness/oracle.py` drives the whole pipeline headlessly on top of those. Keep `streamlit`
-out of any new numeric code.
+Driving the pipeline headlessly therefore needs two things, and both are easy to get wrong.
+Stand-ins for `streamlit`, `pandas`, `psutil` and `pympler` must sit on `sys.path` ahead of the real packages; the numeric path uses none of the four, so the stubs can be small.
+And any `sys.path` insertion must go at position 1 or later, never at 0, because `utils/config.py` reads `sys.path[0]` to find the project root and inserting ahead of it silently moves that root up a directory and breaks the config load.
+The comparison harness in the separate core repository already solves both, so look there before writing another one.
+Keep `streamlit` out of any new numeric code.
 
 ## The on-disk caches
 
@@ -47,12 +47,10 @@ across a solver change: delete the contents of both directories (keep the tracke
 
 ## The Python under `utils/` is the reference implementation
 
-`utils/` is a correct, from-the-paper implementation of BIMEF, and getting BIMEF right from
-the paper was the hard part of this project. The C++ core is validated against it, so
-changing its numerics silently invalidates that comparison. Change it deliberately or not
-at all, and re-baseline with `harness/compare.py` when you do.
-`harness/verify_oracle.py` checks that the headless oracle still reproduces the real
-`bimef()` byte for byte; run it after any change under `utils/`.
+`utils/` is a correct, from-the-paper implementation of BIMEF, and getting BIMEF right from the paper was the hard part of this project.
+The C++ core in the separate repository is validated against it, so changing these numerics silently invalidates that comparison.
+Change them deliberately or not at all, and re-baseline the comparison there when you do.
+That harness also checks that its headless oracle still reproduces the real `bimef()` byte for byte, which is the check that catches a change under `utils/`.
 
 ## The linear solver
 
