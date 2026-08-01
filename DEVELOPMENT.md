@@ -65,15 +65,32 @@ and the exact solve is the ground truth to judge any solver change against.
 
 ## Where the memory goes
 
-Not the sparse system. The process peak lands in `float32_to_uint8` during the fusion save,
-where a full-resolution float32 buffer and its uint8 conversion are live at once. Full-res
-float32 temporaries elsewhere in the pipeline, including `adjust_exposure`, are large but
-sit below that peak.
+Not the sparse system.
+The solve runs on the `scale`-reduced grid and never exceeds about 0.8 of one
+full-resolution RGB float32 frame, which is the unit worth counting in here.
+
+The process peak is about 7.9 frames above baseline, and it lands in `float32_to_uint8`
+during the fusion save, called from `utils/sodef.py` on the fused output while
+`enhancement_map` and `enhanced_image` are both still live.
+That is what the 950 MB guard in `app.py` trips on, which puts the working ceiling at
+roughly 9.3 MP: a 9.0 MP input peaks at 927 MB and a 10.0 MP input at 1017 MB.
+Full-resolution temporaries elsewhere are large but sit below that peak.
+`adjust_exposure` costs 4.5 frames and `load_image` 1.6, so neither is the binding
+constraint and trimming them does not move the ceiling.
+
+If you do trim them, watch the dtypes.
+Under NEP 50 a numpy scalar is not weak, so `float32_array * np.float64_scalar` promotes
+the whole array to float64, and `uint8_array / uint8_scalar` evaluates as float64 as well.
+Cast before dividing rather than after, and apply a float64 scalar with an in-place
+multiply: in place, numpy still computes in float64, a block at a time, rounding each
+block back into the float32 destination, so the values are unchanged.
+`beta` in `applyK` is the live example, and it has to stay a numpy float64.
+Demoting it to a plain Python float also removes the promotion, but it moves the
+arithmetic into float32 and changes about a third of the output values.
 
 ## Known issues, measured but not fixed
 
 - The `.npy` cache key derives from the *filename*, so two users uploading different files
   with the same name get each other's results.
-- Two accidental float32-to-float64 promotions roughly double peak memory under numpy 2.x.
 - `normalize_array` mutates its input in place, so the "original" shown in the before/after
   view has already had its global minimum subtracted.
