@@ -3,3 +3,7 @@ DOWNLOADS
 utils/__pycache__
 LOGS
 NOGIT
+IMAGES/*
+!IMAGES/tmp.text
+NPY/*
+!NPY/tmp.text
