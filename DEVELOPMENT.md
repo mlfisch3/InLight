@@ -1,8 +1,9 @@
-# Project agent memory
+# Development notes
 
-This file is the project's committed home for project-intrinsic agent knowledge: build, test, release, architecture, and sharp-edge notes that should travel with the code.
+Working notes for contributors: how to run the app, how to drive the pipeline outside
+Streamlit, and the sharp edges that are easy to trip over.
 
-## What lives where
+## Repository layout
 
 - `main.py`, `app.py`, `utils/` - the Streamlit web app and the original algorithm.
 - `cpp/` - the portable C++20 core for the mobile app, with a C ABI. `cpp/README.md` covers
@@ -12,13 +13,13 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 
 ## Running the app
 
-Entry point is `main.py`, not `app.py` - see `Procfile`. `streamlit run app.py` fails
+The entry point is `main.py`, not `app.py` - see `Procfile`. `streamlit run app.py` fails
 immediately with `st.session_state has no attribute "debug"`, because `main.py` initialises
 the session (`utils/session.py`) before calling `run_app()`.
 
-`.venv` currently holds only the numeric dependencies (numpy, scipy, Pillow, OpenCV), not
-`streamlit`, `pandas`, `psutil` or `pympler`. Running the app needs
-`pip install -r requirements.txt` first.
+A virtualenv holding only the numeric dependencies (numpy, scipy, Pillow, OpenCV) is not
+enough to run the app; it also needs `streamlit`, `pandas`, `psutil` and `pympler`. Install
+everything with `pip install -r requirements.txt` first.
 
 ## Working with the pipeline headlessly
 
@@ -37,12 +38,14 @@ plain script is the module-level imports, not those functions.
 `harness/oracle.py` drives the whole pipeline headlessly on top of those. Keep `streamlit`
 out of any new numeric code.
 
-`NPY/` and `IMAGES/` are on-disk caches keyed by a hash of the input and the *user-facing*
+## The on-disk caches
+
+`NPY/` and `IMAGES/` are caches keyed by a hash of the input and the *user-facing*
 parameters. Solver settings are not part of the key, so a cached result will be reused
 across a solver change: delete the contents of both directories (keep the tracked
 `tmp.text`) before any before/after measurement.
 
-## The Python under `utils/` is the reference oracle
+## The Python under `utils/` is the reference implementation
 
 `utils/` is a correct, from-the-paper implementation of BIMEF, and getting BIMEF right from
 the paper was the hard part of this project. The C++ core is validated against it, so
@@ -60,21 +63,17 @@ preconditioning; the default is diagonal (Jacobi) CG. See the docstring of
 converging in far fewer iterations. ILU and exact `spsolve` remain selectable as references,
 and the exact solve is the ground truth to judge any solver change against.
 
-Peak memory is dominated by full-resolution float32 temporaries in `adjust_exposure` and the
-fusion stage (~5x one full-res RGB float32 buffer), not by the sparse system.
+## Where the memory goes
 
-## Known issues in the shipping app, measured but not fixed
+Not the sparse system. The process peak lands in `float32_to_uint8` during the fusion save,
+where a full-resolution float32 buffer and its uint8 conversion are live at once. Full-res
+float32 temporaries elsewhere in the pipeline, including `adjust_exposure`, are large but
+sit below that peak.
 
-Evidence in `/home/drd/PROJECT/firstmate/data/inlight-mobile-eval/report.md` section 9.
-The load-bearing ones: the `.npy` cache key derives from the *filename*, so two users
-uploading different files with the same name get each other's results; two accidental
-float32-to-float64 promotions roughly double peak memory under numpy 2.x; and
-`normalize_array` mutates its input in place, so the "original" shown in the before/after
-view has already had its global minimum subtracted.
+## Known issues, measured but not fixed
 
-## Maintaining this file
-
-Keep this file for knowledge useful to almost every future agent session in this project.
-Do not repeat what the codebase already shows; point to the authoritative file or command instead.
-Prefer rewriting or pruning existing entries over appending new ones.
-When updating this file, preserve this bar for all agents and keep entries concise.
+- The `.npy` cache key derives from the *filename*, so two users uploading different files
+  with the same name get each other's results.
+- Two accidental float32-to-float64 promotions roughly double peak memory under numpy 2.x.
+- `normalize_array` mutates its input in place, so the "original" shown in the before/after
+  view has already had its global minimum subtracted.
