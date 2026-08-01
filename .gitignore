@@ -7,3 +7,6 @@ IMAGES/*
 !IMAGES/tmp.text
 NPY/*
 !NPY/tmp.text
+
+AGENTS.md
+CLAUDE.md
