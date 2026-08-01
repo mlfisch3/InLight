@@ -104,9 +104,10 @@ def main(argv):
             for name in ("bus.jpg", "twilight.jpg", "school.jpg", "storefront.jpg", "lot.jpg")
         ]
 
-    # The production configuration, so the comparison is against what actually ships:
-    # ILU preconditioner, rtol 0.1, maxiter 50.
-    params = oracle.Params(solver="ilu", cg_tol=0.1, cg_maxiter=50)
+    # The production configuration, so the comparison is against what actually ships.
+    # Since PR #1 that is the diagonal preconditioner at rtol 0.01, maxiter 250, which
+    # is what oracle.Params already defaults to.
+    params = oracle.Params()
 
     failures = 0
     print(f"{'image':<24} {'shape':>14} {'k prod':>8} {'k oracle':>9} {'max|diff|':>10}  verdict")

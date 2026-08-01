@@ -1,18 +1,15 @@
 """Compare the C++ core against the Python oracle across the examples/ corpus.
 
-The Python is the oracle. Two comparisons are reported, and the distinction between
-them is the whole point:
+The Python is the oracle. Two comparisons are reported:
 
-  vs diag  The oracle running the SAME solver the C++ core uses (diagonally
-           preconditioned CG at rtol 1e-2). Any difference here is a porting defect,
-           because both sides are computing the same thing. This is the number that
-           should be at or near zero.
+  vs production  The oracle at production's own defaults. Since PR #1 that is the
+                 diagonally preconditioned CG at rtol 0.01 - the same solver the C++
+                 core implements - so this is now both the porting check and the
+                 shipping check, and any difference in it is a porting defect.
 
-  vs ilu   The oracle running the SHIPPING solver (incomplete-LU, rtol 0.1). The
-           difference here is the deliberate solver change the mobile investigation
-           recommended, which it measured at 3-5 levels out of 255 while being 9-14x
-           faster and 7 dB closer to an exact solve. A few levels here is the expected,
-           documented outcome - not a defect.
+  vs old ILU     The oracle running the PREVIOUS shipping solver (incomplete-LU at
+                 rtol 0.1), kept for context: it shows how much a user's output moved
+                 when PR #1 landed, and says nothing about this port.
 
 Images are handed to both sides as identical bytes via PPM, so nothing between the two
 can differ: no second decode, no colour conversion, no format.
@@ -203,8 +200,8 @@ def main() -> int:
             if n.lower().endswith((".jpg", ".jpeg"))
         )
 
-    diag = oracle.Params(solver="diag", cg_tol=1e-2, cg_maxiter=500, scale=args.scale,
-                         color_gamma=args.color_gamma, conv_method=args.conv)
+    diag = oracle.Params(scale=args.scale, color_gamma=args.color_gamma,
+                         conv_method=args.conv)
     ilu = oracle.Params(solver="ilu", cg_tol=0.1, cg_maxiter=50, scale=args.scale,
                         color_gamma=args.color_gamma, conv_method="fft")
 
@@ -212,7 +209,7 @@ def main() -> int:
     print(f"scale={args.scale}  color_gamma={args.color_gamma}  oracle box filter={args.conv}\n")
     header = (
         f"{'image':<20} {'MP':>5} {'k cpp':>7} {'k ora':>7} "
-        f"{'| vs diag-CG oracle':>24} {'| vs shipping ILU':>28}"
+        f"{'| vs production oracle':>24} {'| vs previous ILU':>28}"
     )
     print(header)
     print(
@@ -256,17 +253,17 @@ def main() -> int:
         ratio_match = sum(1 for r in rows if r[3] == r[4])
         print(
             f"{'SUMMARY':<20} {len(rows):>5} images   "
-            f"vs diag-CG oracle: max {worst_diag}, mean {mean_diag:.6f}, "
+            f"vs production oracle: max {worst_diag}, mean {mean_diag:.6f}, "
             f"{exact}/{len(rows)} byte-identical"
         )
         print(
             f"{'':<20} {'':>5}          "
-            f"vs shipping ILU:  max {worst_ilu}, mean {mean_ilu:.6f}"
+            f"vs previous ILU:      max {worst_ilu}, mean {mean_ilu:.6f}"
         )
         print(f"{'':<20} {'':>5}          exposure ratio agrees on {ratio_match}/{len(rows)}")
 
     if args.stages:
-        print("\nper-stage comparison (C++ vs diag-CG oracle):")
+        print("\nper-stage comparison (C++ vs production oracle):")
         for name in names[:3]:
             print(f"  {name}")
             compare_stages(args.cli, oracle.load_bgr(os.path.join(EXAMPLES_DIR, name)), diag)

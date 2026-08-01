@@ -92,10 +92,11 @@ colour conversion can sit between them.
 35 JPEG photographs from `examples/`, 0.23 to 12.2 MP, shipping defaults
 (`scale=0.1`, `lamda=0.3`, `power=0.5`, `color_gamma=0.3981`).
 
-### Against the oracle running the same solver
+### Against the shipping Python
 
-This is the number that measures the port itself, because both sides compute the same
-thing.
+Since PR #1 the Python uses the same diagonally-preconditioned CG at `rtol=0.01` that
+this core implements, so a single comparison is now both the porting check and the
+shipping check.
 
 | | |
 |---|---|
@@ -105,9 +106,16 @@ thing.
 | PSNR | **85.7 to 92.7 dB** |
 | exposure ratio `k` | **identical on 35/35** |
 
-### Against the shipping ILU solver
+Accuracy is now indistinguishable from the Python's. Judged against production's own
+direct sparse solve (`solve_sparse_system(method='direct')`) as ground truth, over seven
+images spanning 2 to 12 MP, the C++ and the shipping Python are both **58.41 dB** from
+exact, differing by **0.001 dB**.
 
-This is the deliberate solver change, not a defect.
+### Against the previous ILU solver, for context
+
+This says nothing about the port; it records how much a user's output moved when PR #1
+landed, and is kept because the comparison is still selectable in the harness
+(`oracle.Params(solver="ilu", cg_tol=0.1, cg_maxiter=50)`).
 
 | | |
 |---|---|
@@ -115,26 +123,13 @@ This is the deliberate solver change, not a defect.
 | mean difference | 0.40 levels |
 | PSNR | 47.6 to 54.7 dB |
 
-The mobile investigation predicted 3-5 levels and 51.8 dB for `bus.jpg`; measured here,
-3 levels and 51.77 dB.
+| | vs exact |
+|---|---|
+| C++ core and shipping Python | **58.41 dB** |
+| previous ILU solver | 51.00 dB |
 
-**The replacement solver is more accurate, not a quality-for-speed trade.** Judged against
-production's own direct sparse solve (`solve_sparse_system(method='direct')`) as ground
-truth:
-
-| image | C++ diag-CG vs exact | shipping ILU vs exact | gain |
-|---|---|---|---|
-| bus.jpg | 59.19 dB | 51.90 dB | +7.29 dB |
-| twilight.jpg | 57.88 | 50.51 | +7.37 |
-| school.jpg | 57.92 | 49.81 | +8.10 |
-| cylinder.jpg | 58.46 | 51.55 | +6.91 |
-| spiral.jpg | 58.69 | 51.61 | +7.08 |
-| truck.jpg | 57.38 | 47.66 | +9.72 |
-| storefront.jpg | 59.37 | 53.94 | +5.43 |
-| **mean** | | | **+7.41 dB** |
-
-This independently reproduces the investigation's §4.1 result, which predicted 51.90 and
-59.20 dB for `bus.jpg` against 51.90 and 59.19 measured here.
+The mobile investigation predicted 51.90 and 59.20 dB for `bus.jpg`; measured here, 51.90
+and 59.19.
 
 ### Stage by stage
 
@@ -168,25 +163,30 @@ heights both aligned and unaligned to the 64-row block size.
 
 Single-threaded, Release, i9-12900H, one core:
 
-| image | MP | seconds | s/MP | CG iterations |
-|---|---|---|---|---|
-| bus.jpg | 2.07 | 0.143 | 0.069 | 109 |
-| spiral.jpg | 7.94 | 0.568 | 0.072 | 115 |
-| cylinder.jpg | 12.19 | 0.892 | 0.073 | 115 |
+| image | MP | C++ s | C++ s/MP | Python s/MP | speedup | CG iterations |
+|---|---|---|---|---|---|---|
+| bus.jpg | 2.07 | 0.143 | 0.069 | 0.177 | 2.6x | 109 |
+| spiral.jpg | 7.94 | 0.568 | 0.072 | 0.202 | 2.8x | 115 |
+| cylinder.jpg | 12.19 | 0.892 | 0.073 | 0.216 | 3.0x | 115 |
 
-For reference the investigation measured the shipping Python at 0.514 s/MP and an
-optimised single-threaded numpy floor at 0.093-0.112 s/MP. This is about **7x faster than
-production and 1.4x faster than that floor**, with no threading and no SIMD work, both of
-which are deliberately out of scope. CG iteration counts land in the predicted 99-116
-band and are flat in problem size.
+The Python column is `oracle.enhance` on the merged `main`, so it is a compute-to-compute
+comparison with the disk and preview layer excluded from both sides. The full Streamlit
+path is slower again: the investigation measured roughly 40-50% of its wall clock going
+to `.npy` writes and preview PNG encoding, none of which survives the port.
+
+**2.6 to 3.0x faster than the Python**, single-threaded, with no threading and no SIMD
+work, both of which are deliberately out of scope. CG iteration counts land in the
+predicted 99-116 band and are flat in problem size.
 
 ## Deviations from the Python, and their causes
 
 Every difference above traces to one of these. All are understood; none is undiagnosed.
 
-**1. The solver, by instruction.** Diagonally-preconditioned CG at `rtol=1e-2` replaces
-the incomplete-LU preconditioner at `rtol=0.1`. This is the single largest source of
-difference (2-8 levels) and it moves *toward* ground truth by 7.41 dB on average.
+**1. The solver is no longer a deviation.** It was: this core was written against the
+diagonal preconditioner at `rtol=0.01` while the Python still used incomplete-LU at
+`rtol=0.1`, and that was the single largest source of difference at 2 to 8 levels. PR #1
+moved the Python to the same solver, so the two now agree to within 0.001 dB of the exact
+solve and the deviation has closed. Nothing in the C++ changed.
 
 **2. The 5-tap box filter is a direct sum, not an FFT.** The Python calls
 `scipy.signal.convolve(method='fft')` with a kernel of ones. scipy runs that transform in
@@ -197,13 +197,17 @@ accurate of the two, and an FFT dependency is excluded by the brief anyway. Runn
 oracle with `--conv direct` makes the weights agree bit for bit, which is how this was
 attributed rather than assumed.
 
-**3. CG arithmetic and vector ordering.** Dot products accumulate in double and the grid
-is traversed row-major; SciPy accumulates in float32 over a Fortran-ordered vector. Both
-are correct solutions of a bit-identical linear system and both sit ~5.7e-4 from the
-exact solve at `rtol=1e-2`; they differ from each other by ~5e-6, roughly 1% of the
-tolerance-induced error they share. Tightening the tolerance to 1e-6 does not close the
-gap, confirming it is a float32 round-off floor rather than incomplete convergence. The
-double accumulation is what makes the result reproducible run to run.
+**3. CG arithmetic and vector ordering.** Same algorithm, same preconditioner, same
+tolerance, but the dot products accumulate in double over a row-major grid where SciPy
+accumulates in float32 over a Fortran-ordered vector. Both are correct solutions of a
+bit-identical linear system and both sit ~5.7e-4 from the exact solve at `rtol=0.01`;
+they differ from each other by ~5e-6, roughly 1% of the tolerance-induced error they
+share. Tightening the tolerance to 1e-6 does not close the gap, confirming it is a
+float32 round-off floor rather than incomplete convergence. The double accumulation is
+what makes the result reproducible run to run.
+
+This is now the largest remaining deviation, and it is the one that produces the 1-level
+differences reported above.
 
 Those ~5e-6 in the illumination map are what flip 0.01% of output pixels by one level:
 they are pixels sitting exactly on a `uint8` truncation boundary.

@@ -11,11 +11,15 @@
 //    described by coefficient planes the size of the grid. The Python builds CSC
 //    matrices with 14 intermediate arrays only because SciPy needs a matrix object.
 //
-// 2. A diagonal (Jacobi) preconditioner beats the shipping incomplete-LU one on every
-//    axis. The measurement: 9-14x faster end to end *and* 7 dB closer to the exact
-//    solve, because the ILU costs the equivalent of ~1000 CG iterations to set up in
-//    order to save ~100, and the shipping tolerance of rtol=0.1 stops early. This
-//    solver targets rtol=1e-2 and still wins by an order of magnitude.
+// 2. A diagonal (Jacobi) preconditioner beats an incomplete-LU one on every axis here:
+//    9-14x faster end to end *and* 7 dB closer to the exact solve, because the ILU costs
+//    the equivalent of ~1000 CG iterations to set up in order to save ~100, while a
+//    tolerance of rtol=0.1 stops early. This solver targets rtol=0.01 and still wins by
+//    an order of magnitude.
+//
+//    The Python originally shipped the ILU and has since adopted the same diagonal
+//    preconditioner at the same tolerance, so the two now agree to within 0.001 dB of
+//    the exact solve.
 #ifndef INLIGHT_SOLVER_HPP
 #define INLIGHT_SOLVER_HPP
 

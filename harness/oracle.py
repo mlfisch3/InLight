@@ -19,11 +19,12 @@ Taken verbatim from production:
 harness/verify_oracle.py checks this file against the genuine bimef() call path and
 requires a byte-identical result.
 
-Two solver modes:
-  'ilu'  - what ships today: incomplete-LU preconditioner, rtol 0.1, maxiter 50.
-  'diag' - what the C++ core does: diagonal (Jacobi) preconditioner, rtol 1e-2. The
-           mobile investigation measured this as 9-14x faster than the ILU and
-           simultaneously 7 dB closer to an exact solve.
+Three solver modes, all of them production's own `solve_sparse_system`:
+  'diag'  - what ships since PR #1, and what the C++ core does: diagonal (Jacobi)
+            preconditioner, rtol 0.01, maxiter 250.
+  'ilu'   - the previous shipping solver, incomplete-LU at rtol 0.1. Kept as a
+            historical reference, not as the baseline.
+  'exact' - direct sparse LU. Ground truth for judging a solver change.
 """
 
 from __future__ import annotations
@@ -36,7 +37,6 @@ import _bootstrap  # noqa: F401  (sets up sys.path as a side effect of importing
 
 import cv2  # noqa: E402
 from scipy import signal  # noqa: E402
-from scipy.sparse.linalg import LinearOperator, cg  # noqa: E402
 
 from utils.array_tools import imresize, normalize_array  # noqa: E402
 from utils.edge_preserving_smoother import (  # noqa: E402
@@ -74,10 +74,10 @@ class Params:
     #   'direct' - straight summation, which is what the C++ core does. Diagnostic only:
     #              it isolates scipy's FFT round-off from genuine porting differences.
     conv_method: str = "fft"
-    # Solver configuration.
-    solver: str = "diag"  # 'diag' or 'ilu'
-    cg_tol: float = 1e-2
-    cg_maxiter: int = 500
+    # Solver configuration. Defaults match production since PR #1.
+    solver: str = "diag"  # 'diag', 'ilu' or 'exact'
+    cg_tol: float = 0.01
+    cg_maxiter: int = 250
     lu_tol: float = 0.015
     fill: int = 50
 
@@ -159,38 +159,6 @@ def texture_weights(reduced, kernel_shape, sharpness, style, conv_method="fft"):
     return weights_v, weights_h
 
 
-def _solve_diag(matrix, reduced, rtol, maxiter):
-    """Diagonally-preconditioned CG, the solver the C++ core implements.
-
-    Not a modification of the production solver: production's solve_sparse_system is
-    still used unchanged for the 'ilu' mode. This is the replacement being evaluated.
-    """
-    rows, cols = reduced.shape
-    b = reduced.ravel(order="F").astype(np.float32)
-    diagonal = matrix.diagonal().astype(np.float32)
-    inverse = (1.0 / diagonal).astype(np.float32)
-
-    iterations = 0
-
-    def count(_x):
-        nonlocal iterations
-        iterations += 1
-
-    preconditioner = LinearOperator(
-        shape=matrix.shape, matvec=lambda r: r * inverse, dtype="float32"
-    )
-    solution, _info = cg(
-        matrix,
-        b,
-        x0=b,
-        rtol=rtol,
-        maxiter=maxiter,
-        M=preconditioner,
-        callback=count,
-    )
-    return solution.astype(np.float32).reshape(rows, cols, order="F"), iterations
-
-
 def enhance(image_bgr: np.ndarray, params: Params = None, keep_stages: bool = False) -> Output:
     """Run the full pipeline, stages 0-9."""
     params = params or Params()
@@ -224,7 +192,7 @@ def enhance(image_bgr: np.ndarray, params: Params = None, keep_stages: bool = Fa
     # Stage 4 - solve.
     if params.solver == "exact":
         # Ground truth for this linear system: production's own direct sparse solve.
-        # Used to judge the ILU-versus-diagonal choice rather than to ship.
+        # Used to judge a solver change rather than to ship.
         smoothed = solve_sparse_system(matrix, reduced, method="direct")
         iterations = 0
     elif params.solver == "ilu":
@@ -241,7 +209,18 @@ def enhance(image_bgr: np.ndarray, params: Params = None, keep_stages: bool = Fa
         )
         iterations = -1
     elif params.solver == "diag":
-        smoothed, iterations = _solve_diag(matrix, reduced, params.cg_tol, params.cg_maxiter)
+        # Since PR #1 this is production's own default, so the oracle calls the
+        # unmodified function rather than reimplementing the preconditioner here.
+        smoothed = solve_sparse_system(
+            matrix,
+            reduced,
+            method="cg",
+            CG_prec="DIAGONAL",
+            CG_TOL=params.cg_tol,
+            MAX_ITER=params.cg_maxiter,
+            x0=None,
+        )
+        iterations = -1
     else:
         raise ValueError(f"unknown solver {params.solver!r}")
 
