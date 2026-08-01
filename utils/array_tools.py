@@ -57,8 +57,12 @@ def normalize_array(array, is_read_only=False):
         print(msg)
         return array_
 
-    array_ = array_ / hi
-    return array_.astype(np.float32)
+    # Cast first, then divide.  Dividing first evaluates uint8 / uint8 as a float64
+    # array at full resolution, which the cast then immediately throws away.  astype()
+    # copies, so the in-place divide never touches the caller's buffer.
+    array_ = array_.astype(np.float32)
+    array_ /= np.float32(hi)
+    return array_
 
 def normalize_arrays(A, B):
 

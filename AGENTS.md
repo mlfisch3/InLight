@@ -31,8 +31,30 @@ preconditioning; the default is diagonal (Jacobi) CG. See the docstring of
 `solve_sparse_system` in `utils/edge_preserving_smoother.py` for why ILU loses despite
 converging in far fewer iterations. ILU and exact `spsolve` remain selectable as references.
 
-Peak memory is dominated by full-resolution float32 temporaries in `adjust_exposure` and the
-fusion stage (~5x one full-res RGB float32 buffer), not by the sparse system.
+## Memory
+
+Peak memory is set by full-resolution float32 temporaries, not by the sparse system: the
+solve runs on the `scale`-reduced grid and never exceeds ~0.8 of one full-res RGB float32
+frame.
+
+The whole-process peak is ~7.9 frames above baseline and it lands in `float32_to_uint8`,
+called from `utils/sodef.py` on the fused output while `enhancement_map` and
+`enhanced_image` are both still live. That is what the 950 MB guard in `app.py` actually
+trips on, which puts the ceiling at ~9.3 MP (measured: 9.0 MP peaks at 927 MB, 10.0 MP at
+1017 MB). `adjust_exposure` costs 4.5 frames and `load_image` 1.6, so neither is the
+binding constraint.
+
+Two dtype traps produced full-resolution float64 arrays here and are worth checking for
+elsewhere. Under NEP 50 a *numpy* scalar is not weak, so `float32_array * np.float64_scalar`
+promotes the whole array; a python float would not. And `uint8_array / uint8_scalar` yields
+float64, so cast before dividing rather than after. Note the fix for the first is to keep
+the numpy scalar and multiply *in place* (numpy then computes in float64 a block at a time
+and rounds each block into the float32 destination, which is bit-identical); demoting the
+scalar to a python float changes about a third of the output values.
+
+Any change in this area must be proven bit-identical: `harness/` on the C++ port branch
+runs the pipeline headlessly and `harness/verify_oracle.py` checks it against the real
+`bimef()` path.
 
 ## Maintaining this file
 
