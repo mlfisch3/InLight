@@ -164,12 +164,14 @@ def bimef(image_01,
         if not all([os.path.isfile(fpath), os.path.isfile(impath_EM), os.path.isfile(impath_EI)]):
             enhancement_map, enhanced_image = fuse_image(image_01, image_exposure_adjusted, fusion_weights) 
 
-        # save enhancement images 
+            # save enhancement images
             st.session_state.saved_images[impath_EM] = cv2.imwrite(impath_EM, float32_to_uint8(enhancement_map))
+            del enhancement_map  # enhanced_image already holds the sum; nothing below reads it again
+
             st.session_state.saved_images[impath_EI] = cv2.imwrite(impath_EI, float32_to_uint8(enhanced_image))
 
             save_to_npy(fpath, enhanced_image)
-            del enhancement_map, enhanced_image
+            del enhanced_image
 
         enhanced_image = np.lib.format.open_memmap(fpath, mode='r')
         st.session_state.memmapped[st.session_state.keys_.enhanced_image_key] = enhanced_image

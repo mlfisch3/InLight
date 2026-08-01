@@ -5,12 +5,41 @@ from pympler import asizeof
 from utils.array_entropy import entropy
 import copy
 
-def float32_to_uint8(array):
+def float32_to_uint8(array, in_place=False):
+    '''Rescale an array to fill [0, 255] and return it as uint8.
+
+    in_place=True is a promise from the caller that array is a temporary nothing else
+    references, which lets the scaling steps write back into it instead of allocating
+    another full-resolution array.  The arithmetic is unchanged either way: numpy
+    computes an in-place scalar multiply in the array's own dtype, exactly as the
+    out-of-place form does.
+    '''
     array_max = np.max(array)
+
+    if array.dtype == np.uint8:
+        # A uint8 input holds at most array_max + 1 distinct values, so do the scaling
+        # once per value and look the answers up.  Every step below is elementwise, so
+        # the table gives bit-identical output.  What it avoids is the promotion: on a
+        # uint8 array the divide below evaluates as float64, and that temporary plus the
+        # one from the multiply are two full-resolution frames each.
+        levels = np.arange(int(array_max) + 1, dtype=np.uint8)
+        if array_max > 1:
+            levels = levels / array_max
+        levels = (255 * levels).astype(np.uint8)
+        return levels[array]
+
     if array_max > 1:
-        array = array / array_max
-    array = (255 * array).astype(np.uint8)
-    return array
+        if in_place:
+            array /= array_max
+        else:
+            array = array / array_max
+
+    if in_place:
+        array *= 255
+    else:
+        array = 255 * array
+
+    return array.astype(np.uint8)
 
 def mono_float32_to_rgb_uint8(array):
     return np.tile(float32_to_uint8(normalize_array(array, is_read_only=True)).T, (3,1,1)).T
