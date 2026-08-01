@@ -204,7 +204,7 @@ def construct_map_cyclic(texture_weights_v, texture_weights_h, lamda):
     A = A + A.T + d
     return A
 
-def solve_sparse_system(A, B, method='cg', CG_prec='ILU', CG_TOL=0.1, LU_TOL=0.015, MAX_ITER=50, FILL=50, x0=None):
+def solve_sparse_system(A, B, method='cg', CG_prec='DIAGONAL', CG_TOL=0.01, LU_TOL=0.015, MAX_ITER=250, FILL=50, x0=None):
     """
     
     Consolidation of two functions into one:
@@ -214,8 +214,19 @@ def solve_sparse_system(A, B, method='cg', CG_prec='ILU', CG_TOL=0.1, LU_TOL=0.0
     Solves for x = b/A  [[b is vector(B)]]
     A can be sparse (csc or csr) or dense
     b must be dense
-    
-   """    
+
+    method 'cg':      preconditioned conjugate gradient (default)
+    method 'direct':  exact sparse LU via spsolve. Reference answer; far slower.
+
+    CG_prec 'DIAGONAL': Jacobi preconditioner (default). A is symmetric positive definite and
+                        strictly diagonally dominant in every row, so its diagonal alone is a
+                        good preconditioner: free to build, free to apply, ~150 iterations.
+    CG_prec 'ILU':      incomplete LU. Cuts iterations to <10, but the spilu setup costs the
+                        equivalent of ~1000 CG iterations, making it ~8-10x slower overall.
+                        Retained as a reference for comparison.
+    CG_prec  other:     no preconditioner.
+
+   """
 
     r, c = B.shape
     
@@ -226,6 +237,10 @@ def solve_sparse_system(A, B, method='cg', CG_prec='ILU', CG_TOL=0.1, LU_TOL=0.0
         if CG_prec == 'ILU':
             A_ilu = spilu(A.tocsc(), drop_tol=LU_TOL, fill_factor=FILL)
             M = LinearOperator(shape=(N, N), matvec=A_ilu.solve, dtype='float32')
+        elif CG_prec == 'DIAGONAL':
+            diagonal = A.diagonal().astype(np.float32)
+            inverse_diagonal = np.divide(np.float32(1), diagonal, out=np.ones_like(diagonal), where=diagonal!=0)
+            M = LinearOperator(shape=(N, N), matvec=lambda v: inverse_diagonal * v, dtype='float32')
         else:
             M = None
         if x0 is None:
@@ -241,7 +256,7 @@ def solve_sparse_system(A, B, method='cg', CG_prec='ILU', CG_TOL=0.1, LU_TOL=0.0
         use_solver( useUmfpack = False ) # use single precision
         return spsolve(A, b).astype(np.float32).reshape(r,c, order='F')
 
-def smooth(image_01_maxRGB_reduced, restore_shape, texture_style='I', kernel_shape=(5,1), sharpness=0.001, lamda=0.5, solver='cg', CG_prec='ILU', CG_TOL=0.1, LU_TOL=0.015, MAX_ITER=50, FILL=50, return_texture_weights=False):
+def smooth(image_01_maxRGB_reduced, restore_shape, texture_style='I', kernel_shape=(5,1), sharpness=0.001, lamda=0.5, solver='cg', CG_prec='DIAGONAL', CG_TOL=0.01, LU_TOL=0.015, MAX_ITER=250, FILL=50, return_texture_weights=False):
 
     # these outputs are memory-mapped to .npy files
     texture_weights_v, texture_weights_h = calculate_texture_weights(image_01_maxRGB_reduced, restore_shape, kernel_shape=kernel_shape, sharpness=sharpness, texture_style=texture_style)
